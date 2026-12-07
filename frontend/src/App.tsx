@@ -4,6 +4,9 @@ import {
   Coins,
   History,
   LogOut,
+  Pencil,
+  Trash2,
+  RotateCcw,
   Plus,
   RefreshCw,
 } from "lucide-react";
@@ -61,6 +64,63 @@ export function App() {
   async function handleLogin(password: string) {
     await api.login(password);
     setAutenticado(true);
+  }
+
+  async function handleEditarAtivo(ativoId: number) {
+    const ativo = ativos.find((item) => item.id === ativoId);
+    if (!ativo) return;
+    const nome = window.prompt(`Nome do ativo (${ativo.ticker}):`, ativo.nome);
+    if (nome === null) return;
+    const setor = window.prompt("Setor (deixe vazio para limpar):", ativo.setor ?? "");
+    if (setor === null) return;
+    const precoTexto = window.prompt("Cotação atual (R$):", String(ativo.preco_atual).replace(".", ","));
+    if (precoTexto === null) return;
+    const preco = Number(precoTexto.trim().replace(/\./g, "").replace(",", "."));
+    if (!nome.trim() || !Number.isFinite(preco) || preco < 0) {
+      setToast({ text: "Nome ou cotação inválidos.", isError: true });
+      return;
+    }
+    try {
+      await api.updateAtivo(ativoId, { nome: nome.trim(), setor: setor.trim(), preco_atual: preco });
+      await carregarDados();
+      setToast({ text: `${ativo.ticker} atualizado com sucesso.` });
+    } catch (err) {
+      setToast({ text: err instanceof Error ? err.message : "Não foi possível editar o ativo.", isError: true });
+    }
+  }
+
+  async function handleExcluirAtivo(ativoId: number) {
+    const ativo = ativos.find((item) => item.id === ativoId);
+    if (!ativo || !window.confirm(`Excluir ${ativo.ticker}? Se houver movimentações ou proventos, o ativo será inativado para preservar o histórico.`)) return;
+    try {
+      await api.deleteAtivo(ativoId);
+      setToast({ text: `${ativo.ticker} excluído definitivamente.` });
+    } catch (err) {
+      const mensagem = err instanceof Error ? err.message : "Não foi possível excluir o ativo.";
+      if (mensagem.toLowerCase().includes("movimentações") || mensagem.toLowerCase().includes("proventos")) {
+        try {
+          await api.updateAtivo(ativoId, { ativo: false });
+          setToast({ text: `${ativo.ticker} possui histórico e foi inativado. Os registros foram preservados.` });
+        } catch (inativarErr) {
+          setToast({ text: inativarErr instanceof Error ? inativarErr.message : "Falha ao inativar o ativo.", isError: true });
+        }
+      } else {
+        setToast({ text: mensagem, isError: true });
+      }
+    }
+    await carregarDados();
+  }
+
+  async function handleReativarAtivo(ativoId: number) {
+    const ativo = ativos.find((item) => item.id === ativoId);
+    if (!ativo) return;
+    try {
+      await api.updateAtivo(ativoId, { ativo: true });
+      await carregarDados();
+      setToast({ text: `${ativo.ticker} reativado.` });
+    } catch (err) {
+      setToast({ text: err instanceof Error ? err.message : "Não foi possível reativar o ativo.", isError: true });
+    }
   }
 
   async function handleAtualizarCotacoes() {
@@ -219,12 +279,13 @@ export function App() {
                     <th className="num">Resultado</th>
                     <th className="num">Proventos</th>
                     <th className="num">% Cart.</th>
+                    <th>Ações</th>
                   </tr>
                 </thead>
                 <tbody>
                   {posicoesFiltradas.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="empty-state">
+                      <td colSpan={10} className="empty-state">
                         Nenhum ativo cadastrado. Clique em "+ Ativo" para começar.
                       </td>
                     </tr>
@@ -261,6 +322,12 @@ export function App() {
                           </td>
                           <td className="num tabular positive">{formatBRL(pos.proventos_recebidos)}</td>
                           <td className="num tabular">{pos.percentual_carteira.toFixed(1).replace(".", ",")}%</td>
+                          <td>
+                            <div style={{ display: "flex", gap: 6 }}>
+                              <button type="button" className="btn" title="Editar ativo" onClick={() => void handleEditarAtivo(pos.ativo_id)}><Pencil size={14} /></button>
+                              <button type="button" className="btn btn-danger-ghost" title="Excluir ou inativar ativo" onClick={() => void handleExcluirAtivo(pos.ativo_id)}><Trash2 size={14} /></button>
+                            </div>
+                          </td>
                         </tr>
                       );
                     })
@@ -269,6 +336,26 @@ export function App() {
               </table>
             </div>
           </section>
+          {ativos.some((ativo) => !ativo.ativo) && (
+            <section className="card" style={{ marginTop: 16 }}>
+              <h2 className="section-title">Ativos inativados (histórico preservado)</h2>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Ticker</th><th>Nome</th><th>Classe</th><th>Ação</th></tr></thead>
+                  <tbody>
+                    {ativos.filter((ativo) => !ativo.ativo).map((ativo) => (
+                      <tr key={ativo.id}>
+                        <td><strong>{ativo.ticker}</strong></td>
+                        <td>{ativo.nome}</td>
+                        <td>{ativo.tipo === "ACAO" ? "Ação" : "FII"}</td>
+                        <td><button type="button" className="btn" onClick={() => void handleReativarAtivo(ativo.id)}><RotateCcw size={14} /> Reativar</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </>
       ) : null}
 
